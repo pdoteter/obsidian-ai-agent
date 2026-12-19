@@ -342,8 +342,10 @@ fn convert_to_gemini_schema(mut schema: Value) -> Value {
         // Gemini REST API does not support additionalProperties in responseSchema
         obj.remove("additionalProperties");
 
+        let mut is_nullable = false;
         if let Some(t) = obj.get_mut("type") {
             if let Some(arr) = t.as_array() {
+                is_nullable = arr.iter().any(|v| v.as_str() == Some("null"));
                 let non_null_type = arr
                     .iter()
                     .find(|v| v.as_str() != Some("null"))
@@ -351,6 +353,9 @@ fn convert_to_gemini_schema(mut schema: Value) -> Value {
                     .unwrap_or_else(|| json!("string"));
                 *t = non_null_type;
             }
+        }
+        if is_nullable {
+            obj.insert("nullable".to_string(), json!(true));
         }
 
         if let Some(properties) = obj.get_mut("properties") {
@@ -879,6 +884,9 @@ mod tests {
                 "frontmatter": {
                     "type": ["object", "null"],
                     "additionalProperties": true
+                },
+                "date": {
+                    "type": ["string", "null"]
                 }
             }
         });
@@ -886,10 +894,26 @@ mod tests {
         let output = convert_to_gemini_schema(input_schema);
 
         assert_eq!(output["properties"]["frontmatter"]["type"], json!("object"));
+        assert_eq!(output["properties"]["frontmatter"]["nullable"], json!(true));
+        assert_eq!(output["properties"]["date"]["type"], json!("string"));
+        assert_eq!(output["properties"]["date"]["nullable"], json!(true));
+        assert!(output["properties"]["category"].get("nullable").is_none());
         assert!(output.get("additionalProperties").is_none());
         assert!(output["properties"]["frontmatter"]
             .get("additionalProperties")
             .is_none());
+    }
+
+    #[test]
+    fn test_extract_gemini_schema_classified_note_nullability() {
+        let response_format = crate::ai::classify::classified_note_response_format();
+        let schema = extract_gemini_schema(&response_format).expect("should extract");
+
+        assert_eq!(schema["properties"]["date"]["type"], json!("string"));
+        assert_eq!(schema["properties"]["date"]["nullable"], json!(true));
+        assert_eq!(schema["properties"]["frontmatter"]["type"], json!("object"));
+        assert_eq!(schema["properties"]["frontmatter"]["nullable"], json!(true));
+        assert!(schema["properties"]["category"].get("nullable").is_none());
     }
 
     #[test]

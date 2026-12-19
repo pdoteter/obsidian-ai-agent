@@ -272,13 +272,7 @@ pub async fn process_photo_entry(
 
     // 10. Generate filename (using EXIF date if available, fallback to today)
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let note_date_str = if let Some((ref d, _)) = parsed_dt {
-        d.clone()
-    } else if let Ok(ref c) = classified {
-        c.date.clone().unwrap_or_else(|| today.clone())
-    } else {
-        today.clone()
-    };
+    let note_date_str = resolve_photo_note_date(parsed_dt.as_ref(), &today);
 
     let target_naive_date = chrono::NaiveDate::parse_from_str(&note_date_str, "%Y-%m-%d").ok();
 
@@ -458,6 +452,14 @@ fn format_photo_content(
     }
 }
 
+fn resolve_photo_note_date(parsed_dt: Option<&(String, String)>, today: &str) -> String {
+    if let Some((d, _)) = parsed_dt {
+        d.clone()
+    } else {
+        today.to_string()
+    }
+}
+
 fn generate_fallback_filename(date: &str) -> String {
     let safe_date = date.replace(['/', '\\'], "-");
     let uuid_str = uuid::Uuid::new_v4().to_string();
@@ -588,6 +590,19 @@ mod tests {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let filename = generate_fallback_filename(&today);
         assert!(filename.starts_with(&today));
+    }
+
+    #[test]
+    fn test_resolve_photo_note_date_uses_exif_when_present() {
+        let exif_dt = ("2026-08-16".to_string(), "14:35".to_string());
+        let resolved = resolve_photo_note_date(Some(&exif_dt), "2026-12-19");
+        assert_eq!(resolved, "2026-08-16");
+    }
+
+    #[test]
+    fn test_resolve_photo_note_date_falls_back_to_today_without_exif() {
+        let resolved = resolve_photo_note_date(None, "2026-12-19");
+        assert_eq!(resolved, "2026-12-19");
     }
 
     #[test]
