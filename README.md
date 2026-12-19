@@ -160,13 +160,13 @@ The Obsidian AI Agent supports multiple AI providers for classification, summari
 [OpenRouter](https://openrouter.ai/) provides a unified interface to hundreds of models (Gemini, Claude, GPT, etc.). It is the easiest way to get started.
 
 - **Setup**: Set `ai.provider: openrouter` in `config.yaml` and provide `OPENROUTER_API_KEY` in `.env`.
-- **Classification**: Recommended model is `google/gemini-2.0-flash-lite-001` or `google/gemini-2.5-flash`.
+- **Classification**: Recommended model is `google/gemini-3.5-flash-lite` (or `google/gemini-3.8-flash` / `google/gemini-4-hydrogen` for heavier reasoning).
 
 ### Google Gemini (Native)
 Using the Google Gemini API directly can be faster and cheaper for classification. **Note: Native Gemini is required for PDF transcription.**
 
 - **Setup**: Set `ai.provider: gemini` in `config.yaml`.
-- **Classification**: Recommended model is `gemini-2.0-flash` or `gemini-1.5-flash`.
+- **Classification**: Recommended model is `gemini-3.5-flash-lite` (or `gemini-3.8-flash` / `gemini-4-hydrogen` for heavier reasoning).
 
 #### Authentication Methods
 
@@ -230,7 +230,8 @@ ai:
   provider: openrouter                      # AI provider: openrouter | gemini (default: openrouter)
   whisper_model: whisper-1                  # default: whisper-1
   whisper_language: nl                      # optional, ISO-639-1
-  classify_model: google/gemini-2.5-flash   # default: google/gemini-2.5-flash (e.g. gemini-1.5-flash if provider is gemini)
+  classify_model: google/gemini-3.5-flash-lite # default: google/gemini-3.5-flash-lite (e.g. gemini-3.5-flash-lite if provider is gemini)
+  thinking_level: low                       # Gemini thinkingLevel: minimal, low, medium, high, xhigh, none (default: low; none/off/default omits it)
 
 access:
   allowed_user_ids: []                      # default: [] (allow all)
@@ -265,7 +266,8 @@ log_level: info                             # default: info
 | `ai.provider` | ❌ | AI provider selection: `openrouter` or `gemini` (default: `openrouter`) |
 | `ai.whisper_model` | ❌ | Whisper model for voice transcription (default: `whisper-1`) |
 | `ai.whisper_language` | ❌ | Language code for Whisper (default: auto-detect) |
-| `ai.classify_model` | ❌ | Classification model name (default: `google/gemini-2.5-flash` for OpenRouter, or e.g. `gemini-1.5-flash` for Gemini) |
+| `ai.classify_model` | ❌ | Classification model name (default: `google/gemini-3.5-flash-lite` for OpenRouter, or e.g. `gemini-3.5-flash-lite` for Gemini) |
+| `ai.thinking_level` | ❌ | Gemini `thinkingConfig.thinkingLevel`: `minimal`, `low`, `medium`, `high`, `xhigh`, or `none` (default: `low`; `none`/`off`/`default` omits it to use the model default) |
 | `access.allowed_user_ids` | ❌ | Allowed Telegram user IDs (default: `[]` = all users) |
 | `guide_path` | ❌ | Path to custom AI guide file (default: `./system-guide.md`) |
 | `image.max_dimension` | ❌ | Maximum image dimension in pixels (default: 1280) |
@@ -306,10 +308,11 @@ These models are available via [OpenRouter](https://openrouter.ai/models) (if `a
 
 | Model | Input $/M tokens | Notes |
 |-------|-------------------|-------|
-| `google/gemini-2.5-flash` | $0.30 | **Current OpenRouter default** — good balance of speed, quality, and cost |
-| `gemini-1.5-flash` / `gemini-2.5-flash` | - | **Gemini native defaults** — very fast and cost-effective |
-| `google/gemini-2.0-flash-lite-001` | $0.25 | Cheaper alternative, 2.5× faster time-to-first-token |
+| `google/gemini-3.5-flash-lite` | $0.30 | **Current OpenRouter default** — good balance of speed, quality, and cost |
+| `gemini-3.5-flash-lite` | $0.30 | **Current Gemini native default** — fast and cost-effective (text, image, PDF, audio) |
+| `gemini-3.8-flash` | $0.75 (2026) / $1.50 (2027) | Stronger reasoning with `medium` default thinking — good step up for complex tasks |
+| `gemini-4-hydrogen` | $1.50 | Flagship Gemini 4 model for heavy reasoning, complex PDFs, or finance analysis |
 | `anthropic/claude-haiku-3.5` | $1.00 | Higher quality instruction following, more expensive |
 | `deepseek/deepseek-chat-v3-0324` | $0.27 | Near-frontier quality at low cost |
 
-For classification tasks (short input, structured output), `gemini-1.5-flash` or `google/gemini-2.5-flash` are solid choices. Switch to a cheaper model if you process high volumes, or a more capable model if classification accuracy is critical.
+For classification tasks (short input, structured output), `gemini-3.5-flash-lite` or `google/gemini-3.5-flash-lite` are solid defaults. For heavier reasoning (e.g. complex PDF tables or finance analysis), consider `gemini-3.8-flash` or `gemini-4-hydrogen` (and keep `ai.thinking_level: low` when you want predictable thinking-token cost and latency).

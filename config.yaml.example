@@ -29,13 +29,18 @@ ai:
   # Note: When ai.provider is "gemini", transcription automatically defaults to "gemini".
   # transcription:
   #   provider: gemini                    # openai | gemini
-  #   model: gemini-2.5-flash             # Model for audio transcription
+  #   model: gemini-3.5-flash-lite        # Model for audio transcription
   #   language: nl                        # Optional ISO-639-1 language hint (falls back to whisper_language)
 
   # Classification settings
-  # - If provider is openrouter: use OpenRouter model names (e.g. google/gemini-2.5-flash)
-  # - If provider is gemini: use native Google model names (e.g. gemini-1.5-flash)
-  classify_model: google/gemini-2.5-flash
+  # - If provider is openrouter: use OpenRouter model names (e.g. google/gemini-3.5-flash-lite)
+  # - If provider is gemini: use native Google model names (e.g. gemini-3.5-flash-lite)
+  classify_model: google/gemini-3.5-flash-lite
+
+  # Gemini thinkingConfig.thinkingLevel (optional, native gemini provider only)
+  # Valid values: minimal, low, medium, high, xhigh, none (default: low)
+  # Use none/off/default to omit thinkingConfig and use the model default.
+  # thinking_level: low
 
   # Token limits (optional)
   # max_tokens: 4096                       # Default max output tokens for standard requests (default: 4096)

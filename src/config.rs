@@ -116,6 +116,9 @@ struct AiConfig {
     #[serde(default = "default_pdf_max_tokens")]
     pdf_max_tokens: u32,
 
+    #[serde(default = "default_thinking_level")]
+    thinking_level: Option<String>,
+
     #[serde(default)]
     transcription: TranscriptionConfig,
 
@@ -135,6 +138,7 @@ impl Default for AiConfig {
             classify_model: default_classify_model(),
             max_tokens: default_max_tokens(),
             pdf_max_tokens: default_pdf_max_tokens(),
+            thinking_level: default_thinking_level(),
             transcription: TranscriptionConfig::default(),
             classification: TaskAiConfig::default(),
             summarization: TaskAiConfig::default(),
@@ -174,13 +178,38 @@ fn default_whisper_model() -> String {
     "whisper-1".to_string()
 }
 fn default_classify_model() -> String {
-    "google/gemini-2.5-flash".to_string()
+    "google/gemini-3.5-flash-lite".to_string()
 }
 fn default_max_tokens() -> u32 {
     4096
 }
 fn default_pdf_max_tokens() -> u32 {
     8192
+}
+fn default_thinking_level() -> Option<String> {
+    Some("low".to_string())
+}
+
+/// Normalize and validate `ai.thinking_level` for Gemini `thinkingConfig.thinkingLevel`.
+///
+/// Returns `Ok(None)` when thinking level should be omitted (model default).
+pub fn normalize_thinking_level(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" | "none" | "off" | "default" => Ok(None),
+        "minimal" => Ok(Some("MINIMAL".to_string())),
+        "low" => Ok(Some("LOW".to_string())),
+        "medium" => Ok(Some("MEDIUM".to_string())),
+        "high" => Ok(Some("HIGH".to_string())),
+        "xhigh" => Ok(Some("XHIGH".to_string())),
+        _ => Err(format!(
+            "Invalid ai.thinking_level '{}': expected one of minimal, low, medium, high, xhigh, none",
+            trimmed
+        )),
+    }
 }
 fn default_date_display_format() -> String {
     "YYYY/MM/DD".to_string()
@@ -248,6 +277,7 @@ pub struct Config {
     pub max_tokens_transaction: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub ai_max_tokens: u32,
     pub pdf_max_tokens: u32,
+    pub gemini_thinking_level: Option<String>,
 }
 
 impl Default for Config {
@@ -268,7 +298,7 @@ impl Default for Config {
             ai_provider: "openrouter".to_string(),
             whisper_model: "whisper-1".to_string(),
             whisper_language: None,
-            openrouter_model_classify: "google/gemini-2.5-flash".to_string(),
+            openrouter_model_classify: "google/gemini-3.5-flash-lite".to_string(),
             transcription: TranscriptionConfig::default(),
             classification: TaskAiConfig::default(),
             summarization: TaskAiConfig::default(),
@@ -289,6 +319,7 @@ impl Default for Config {
             max_tokens_transaction: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(16384)),
             ai_max_tokens: 4096,
             pdf_max_tokens: 8192,
+            gemini_thinking_level: Some("LOW".to_string()),
         }
     }
 }
@@ -358,6 +389,9 @@ impl Config {
 
         let file: FileConfig = serde_yml::from_str(&yaml_content)
             .map_err(|e| ConfigError::Parse(config_path.clone(), e.to_string()))?;
+
+        let gemini_thinking_level = normalize_thinking_level(file.ai.thinking_level.as_deref())
+            .map_err(|err| ConfigError::Parse(config_path.clone(), err))?;
 
         // Extract config directory for resolving relative paths (e.g., guide_path)
         let config_dir = config_path
@@ -463,6 +497,7 @@ impl Config {
             )),
             ai_max_tokens: file.ai.max_tokens,
             pdf_max_tokens: file.ai.pdf_max_tokens,
+            gemini_thinking_level,
         })
     }
 
@@ -479,7 +514,7 @@ impl Config {
         if self.openrouter_model_classify.contains("gemini") {
             return self.openrouter_model_classify.clone();
         }
-        "gemini-2.5-flash".to_string()
+        "gemini-3.5-flash-lite".to_string()
     }
 
     /// Resolve the optional ISO-639-1 language hint for audio transcription.
@@ -994,7 +1029,10 @@ ai:
         let config = result.map_err(|e| format!("Failed to load config: {:?}", e))?;
         assert_eq!(config.ai_provider, "gemini");
         assert!(config.openai_api_key.is_empty());
-        assert_eq!(config.gemini_transcribe_model(), "google/gemini-2.5-flash");
+        assert_eq!(
+            config.gemini_transcribe_model(),
+            "google/gemini-3.5-flash-lite"
+        );
         assert_eq!(config.transcribe_language().as_deref(), Some("nl"));
 
         Ok(())
@@ -1315,5 +1353,164 @@ git:
                 .load(std::sync::atomic::Ordering::SeqCst),
             6000
         );
+    }
+
+    #[test]
+    fn test_normalize_thinking_level_valid_values() {
+        assert_eq!(
+            normalize_thinking_level(Some("minimal")),
+            Ok(Some("MINIMAL".to_string()))
+        );
+        assert_eq!(
+            normalize_thinking_level(Some("LOW")),
+            Ok(Some("LOW".to_string()))
+        );
+        assert_eq!(
+            normalize_thinking_level(Some("Medium")),
+            Ok(Some("MEDIUM".to_string()))
+        );
+        assert_eq!(
+            normalize_thinking_level(Some("high")),
+            Ok(Some("HIGH".to_string()))
+        );
+        assert_eq!(
+            normalize_thinking_level(Some("xhigh")),
+            Ok(Some("XHIGH".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_normalize_thinking_level_disabled_values() {
+        assert_eq!(normalize_thinking_level(None), Ok(None));
+        assert_eq!(normalize_thinking_level(Some("")), Ok(None));
+        assert_eq!(normalize_thinking_level(Some("   ")), Ok(None));
+        assert_eq!(normalize_thinking_level(Some("none")), Ok(None));
+        assert_eq!(normalize_thinking_level(Some("OFF")), Ok(None));
+        assert_eq!(normalize_thinking_level(Some("default")), Ok(None));
+    }
+
+    #[test]
+    fn test_normalize_thinking_level_invalid_value() {
+        let err = normalize_thinking_level(Some("turbo")).unwrap_err();
+        assert!(err.contains("turbo"));
+        assert!(err.contains("Invalid ai.thinking_level"));
+    }
+
+    #[test]
+    #[serial]
+    fn test_config_load_thinking_level_default_omitted() -> Result<(), String> {
+        use tempfile::tempdir;
+        let temp_dir = tempdir().map_err(|e| e.to_string())?;
+        let config_file = temp_dir.path().join("config.yaml");
+        let vault_dir = temp_dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
+
+        std::fs::write(
+            &config_file,
+            format!(
+                r#"vault_path: {}
+git:
+  sync_enabled: false
+"#,
+                vault_dir.display()
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let old_env = setup_env();
+        env::set_var("CONFIG_PATH", config_file.to_str().unwrap());
+        env::set_var("TELOXIDE_TOKEN", "test_teloxide");
+        env::set_var("OPENROUTER_API_KEY", "test_openrouter");
+        env::set_var("OPENAI_API_KEY", "test_openai");
+
+        let result = Config::load();
+        restore_env(old_env);
+
+        let config = result.map_err(|e| format!("Failed to load config: {:?}", e))?;
+        assert_eq!(config.gemini_thinking_level.as_deref(), Some("LOW"));
+        assert_eq!(
+            config.openrouter_model_classify,
+            "google/gemini-3.5-flash-lite"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn test_config_load_thinking_level_null_disables() -> Result<(), String> {
+        use tempfile::tempdir;
+        let temp_dir = tempdir().map_err(|e| e.to_string())?;
+        let config_file = temp_dir.path().join("config.yaml");
+        let vault_dir = temp_dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
+
+        std::fs::write(
+            &config_file,
+            format!(
+                r#"vault_path: {}
+git:
+  sync_enabled: false
+ai:
+  thinking_level: null
+"#,
+                vault_dir.display()
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let old_env = setup_env();
+        env::set_var("CONFIG_PATH", config_file.to_str().unwrap());
+        env::set_var("TELOXIDE_TOKEN", "test_teloxide");
+        env::set_var("OPENROUTER_API_KEY", "test_openrouter");
+        env::set_var("OPENAI_API_KEY", "test_openai");
+
+        let result = Config::load();
+        restore_env(old_env);
+
+        let config = result.map_err(|e| format!("Failed to load config: {:?}", e))?;
+        assert_eq!(config.gemini_thinking_level, None);
+        Ok(())
+    }
+
+    #[test]
+    #[serial]
+    fn test_config_load_thinking_level_invalid_returns_parse_error() -> Result<(), String> {
+        use tempfile::tempdir;
+        let temp_dir = tempdir().map_err(|e| e.to_string())?;
+        let config_file = temp_dir.path().join("config.yaml");
+        let vault_dir = temp_dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
+
+        std::fs::write(
+            &config_file,
+            format!(
+                r#"vault_path: {}
+git:
+  sync_enabled: false
+ai:
+  thinking_level: invalid_level
+"#,
+                vault_dir.display()
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let old_env = setup_env();
+        env::set_var("CONFIG_PATH", config_file.to_str().unwrap());
+        env::set_var("TELOXIDE_TOKEN", "test_teloxide");
+        env::set_var("OPENROUTER_API_KEY", "test_openrouter");
+        env::set_var("OPENAI_API_KEY", "test_openai");
+
+        let result = Config::load();
+        restore_env(old_env);
+
+        match result {
+            Err(ConfigError::Parse(path, msg)) => {
+                assert_eq!(path, config_file);
+                assert!(msg.contains("invalid_level"));
+                Ok(())
+            }
+            _ => Err("Expected ConfigError::Parse for invalid thinking_level".to_string()),
+        }
     }
 }

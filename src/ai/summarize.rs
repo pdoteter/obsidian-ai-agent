@@ -122,12 +122,12 @@ mod tests {
         let body = build_url_request_body(
             &sample_page_content(),
             Some("Please focus on implementation details"),
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash-lite",
             "system prompt",
             4096,
         );
 
-        assert_eq!(body["model"], json!("google/gemini-2.5-flash"));
+        assert_eq!(body["model"], json!("google/gemini-3.5-flash-lite"));
         assert_eq!(body["messages"][0]["role"], json!("system"));
         assert_eq!(body["messages"][0]["content"], json!("system prompt"));
         assert_eq!(body["messages"][1]["role"], json!("user"));

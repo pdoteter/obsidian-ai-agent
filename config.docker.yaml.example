@@ -22,7 +22,9 @@ git:
 ai:
   whisper_model: whisper-1
   whisper_language: nl
-  classify_model: google/gemini-2.5-flash
+  classify_model: google/gemini-3.5-flash-lite
+  # Gemini thinkingConfig.thinkingLevel: minimal, low, medium, high, xhigh, none (default: low; none/off/default uses model default)
+  # thinking_level: low
 
 access:
   allowed_user_ids: []

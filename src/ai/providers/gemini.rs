@@ -12,7 +12,7 @@ use crate::error::AiError;
 use crate::url::PageContent;
 
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_GEMINI_TRANSCRIBE_MODEL: &str = "gemini-2.5-flash";
+const DEFAULT_GEMINI_TRANSCRIBE_MODEL: &str = "gemini-3.5-flash-lite";
 const MAX_RETRIES: u32 = 3;
 const REQUEST_TIMEOUT_SECS: u64 = 120;
 
@@ -30,6 +30,7 @@ pub struct GeminiClient {
     pdf_max_tokens: u32,
     transcribe_model: String,
     transcribe_language: Option<String>,
+    thinking_level: Option<String>,
 }
 
 impl std::fmt::Debug for GeminiClient {
@@ -42,6 +43,7 @@ impl std::fmt::Debug for GeminiClient {
             )
             .field("transcribe_model", &self.transcribe_model)
             .field("transcribe_language", &self.transcribe_language)
+            .field("thinking_level", &self.thinking_level)
             .finish()
     }
 }
@@ -128,6 +130,7 @@ impl GeminiClient {
             pdf_max_tokens,
             transcribe_model: DEFAULT_GEMINI_TRANSCRIBE_MODEL.to_string(),
             transcribe_language: None,
+            thinking_level: None,
         })
     }
 
@@ -138,6 +141,22 @@ impl GeminiClient {
         }
         self.transcribe_language = language.filter(|l| !l.trim().is_empty());
         self
+    }
+
+    /// Configure the optional Gemini `thinkingConfig.thinkingLevel` setting.
+    pub fn with_thinking_level(mut self, level: Option<String>) -> Self {
+        self.thinking_level = level
+            .map(|l| l.trim().to_uppercase())
+            .filter(|l| !l.is_empty());
+        self
+    }
+
+    fn apply_thinking_config(&self, generation_config: &mut Value) {
+        if let Some(ref level) = self.thinking_level {
+            generation_config["thinkingConfig"] = json!({
+                "thinkingLevel": level
+            });
+        }
     }
 
     /// Obtain active authorization token if authenticating via OAuth 2.0
@@ -256,9 +275,19 @@ impl GeminiClient {
         Err(AiError::MaxRetriesExceeded(MAX_RETRIES))
     }
 
+    /// Extract the preferred text part from a candidate, skipping thought parts when possible.
+    fn extract_part_text(candidate: &Value) -> Option<&str> {
+        let parts = candidate["content"]["parts"].as_array()?;
+        parts
+            .iter()
+            .find(|p| p["thought"].as_bool() != Some(true) && p["text"].is_string())
+            .or_else(|| parts.first())
+            .and_then(|p| p["text"].as_str())
+    }
+
     /// Extract generated text response from Gemini generateContent JSON response
     fn extract_content(response: &Value) -> Result<String, AiError> {
-        // Gemini response structure path: candidates[0].content.parts[0].text
+        // Gemini response structure path: candidates[0].content.parts[i].text
         let candidate = response["candidates"].get(0).ok_or_else(|| {
             AiError::ParseError(format!(
                 "No candidates in Gemini response. Raw response: {:?}",
@@ -269,10 +298,7 @@ impl GeminiClient {
         // Check finishReason — if MAX_TOKENS, the output was truncated
         if let Some(finish_reason) = candidate["finishReason"].as_str() {
             if finish_reason == "MAX_TOKENS" {
-                let partial_text = candidate["content"]["parts"]
-                    .get(0)
-                    .and_then(|p| p["text"].as_str())
-                    .unwrap_or("");
+                let partial_text = Self::extract_part_text(candidate).unwrap_or("");
                 return Err(AiError::ParseError(format!(
                     "Gemini response was truncated (finishReason=MAX_TOKENS). \
                      Increase max_tokens. Partial output: {}",
@@ -287,9 +313,7 @@ impl GeminiClient {
             }
         }
 
-        candidate["content"]["parts"]
-            .get(0)
-            .and_then(|p| p["text"].as_str())
+        Self::extract_part_text(candidate)
             .map(|s| s.to_string())
             .ok_or_else(|| {
                 AiError::ParseError(format!(
@@ -410,6 +434,7 @@ impl AiProvider for GeminiClient {
         if let Some(schema) = gemini_schema {
             generation_config["responseSchema"] = schema;
         }
+        self.apply_thinking_config(&mut generation_config);
 
         let body = json!({
             "system_instruction": {
@@ -465,6 +490,7 @@ impl AiProvider for GeminiClient {
         if let Some(schema) = gemini_schema {
             generation_config["responseSchema"] = schema;
         }
+        self.apply_thinking_config(&mut generation_config);
 
         let body = json!({
             "system_instruction": {
@@ -532,6 +558,7 @@ impl AiProvider for GeminiClient {
         if let Some(schema) = gemini_schema {
             generation_config["responseSchema"] = schema;
         }
+        self.apply_thinking_config(&mut generation_config);
 
         let body = json!({
             "system_instruction": {
@@ -588,6 +615,11 @@ introductory remarks, markdown code blocks, timestamps, or commentary.";
             None => "Transcribe this audio accurately.".to_string(),
         };
 
+        let mut generation_config = json!({
+            "maxOutputTokens": self.max_tokens
+        });
+        self.apply_thinking_config(&mut generation_config);
+
         let body = json!({
             "system_instruction": {
                 "parts": [{ "text": system_prompt }]
@@ -606,9 +638,7 @@ introductory remarks, markdown code blocks, timestamps, or commentary.";
                     }
                 ]
             }],
-            "generationConfig": {
-                "maxOutputTokens": self.max_tokens
-            }
+            "generationConfig": generation_config
         });
 
         let response = self.generate_content(&self.transcribe_model, &body).await?;
@@ -663,6 +693,11 @@ introductory remarks, markdown code blocks, timestamps, or commentary.";
             video_title, raw_transcript
         );
 
+        let mut generation_config = json!({
+            "maxOutputTokens": std::cmp::max(self.max_tokens, 8192)
+        });
+        self.apply_thinking_config(&mut generation_config);
+
         let body = json!({
             "system_instruction": {
                 "parts": [{ "text": system_prompt }]
@@ -671,9 +706,7 @@ introductory remarks, markdown code blocks, timestamps, or commentary.";
                 "role": "user",
                 "parts": [{ "text": text_content }]
             }],
-            "generationConfig": {
-                "maxOutputTokens": std::cmp::max(self.max_tokens, 8192)
-            }
+            "generationConfig": generation_config
         });
 
         let response = self.generate_content(model, &body).await?;
@@ -715,10 +748,13 @@ introductory remarks, markdown code blocks, timestamps, or commentary.";
             body["system_instruction"] = sys;
         }
 
-        if let Some(tokens) = max_tokens {
-            body["generationConfig"] = json!({
-                "maxOutputTokens": tokens
-            });
+        if max_tokens.is_some() || self.thinking_level.is_some() {
+            let mut generation_config = json!({});
+            if let Some(tokens) = max_tokens {
+                generation_config["maxOutputTokens"] = json!(tokens);
+            }
+            self.apply_thinking_config(&mut generation_config);
+            body["generationConfig"] = generation_config;
         }
 
         let response = self.generate_content(model, &body).await?;
@@ -774,6 +810,7 @@ You are receiving a PDF document. Your tasks are:
         if let Some(schema) = gemini_schema {
             generation_config["responseSchema"] = schema;
         }
+        self.apply_thinking_config(&mut generation_config);
 
         let body = json!({
             "system_instruction": {
@@ -833,9 +870,9 @@ mod tests {
         let client = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
             .await
             .unwrap()
-            .with_transcription("gemini-2.5-flash".to_string(), Some("nl".to_string()));
+            .with_transcription("gemini-3.5-flash-lite".to_string(), Some("nl".to_string()));
 
-        assert_eq!(client.transcribe_model, "gemini-2.5-flash");
+        assert_eq!(client.transcribe_model, "gemini-3.5-flash-lite");
         assert_eq!(client.transcribe_language.as_deref(), Some("nl"));
     }
 
@@ -994,5 +1031,79 @@ mod tests {
 
         let result = GeminiClient::extract_content(&response);
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_gemini_with_thinking_level_builder() {
+        let client = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
+            .await
+            .unwrap()
+            .with_thinking_level(Some("  low  ".to_string()));
+        assert_eq!(client.thinking_level.as_deref(), Some("LOW"));
+
+        let empty = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
+            .await
+            .unwrap()
+            .with_thinking_level(Some("   ".to_string()));
+        assert_eq!(empty.thinking_level, None);
+
+        let none = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
+            .await
+            .unwrap()
+            .with_thinking_level(None);
+        assert_eq!(none.thinking_level, None);
+    }
+
+    #[tokio::test]
+    async fn test_gemini_apply_thinking_config() {
+        let client_with = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
+            .await
+            .unwrap()
+            .with_thinking_level(Some("LOW".to_string()));
+        let mut cfg = json!({ "maxOutputTokens": 4096 });
+        client_with.apply_thinking_config(&mut cfg);
+        assert_eq!(cfg["thinkingConfig"], json!({ "thinkingLevel": "LOW" }));
+
+        let client_without = GeminiClient::new(Some("test_key".to_string()), None, 4096, 8192)
+            .await
+            .unwrap();
+        let mut cfg_without = json!({ "maxOutputTokens": 4096 });
+        client_without.apply_thinking_config(&mut cfg_without);
+        assert!(cfg_without.get("thinkingConfig").is_none());
+    }
+
+    #[test]
+    fn test_extract_content_skips_thought_parts() {
+        let response = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "thought": true, "text": "internal reasoning..." },
+                        { "text": "{\"category\": \"note\"}" }
+                    ]
+                },
+                "finishReason": "STOP"
+            }]
+        });
+
+        let result = GeminiClient::extract_content(&response).unwrap();
+        assert_eq!(result, "{\"category\": \"note\"}");
+    }
+
+    #[test]
+    fn test_extract_content_falls_back_to_first_part_if_only_thought() {
+        let response = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "thought": true, "text": "only thought text" }
+                    ]
+                },
+                "finishReason": "STOP"
+            }]
+        });
+
+        let result = GeminiClient::extract_content(&response).unwrap();
+        assert_eq!(result, "only thought text");
     }
 }

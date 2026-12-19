@@ -34,7 +34,7 @@ git:
 ai:
   provider: "openrouter"
   whisper_model: "whisper-1"
-  classify_model: "google/gemini-2.5-flash"
+  classify_model: "google/gemini-3.5-flash-lite"
   transcription:
     provider: "openai"
 "@

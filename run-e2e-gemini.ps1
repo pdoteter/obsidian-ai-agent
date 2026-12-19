@@ -34,7 +34,8 @@ git:
 ai:
   provider: "gemini"
   whisper_model: "whisper-1"
-  classify_model: "gemini-2.5-flash"
+  classify_model: "gemini-3.5-flash-lite"
+  thinking_level: "low"
   transcription:
     provider: "gemini"
 "@

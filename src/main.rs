@@ -97,10 +97,12 @@ async fn main() {
     .await
     {
         Ok(c) => {
-            let c = c.with_transcription(
-                config.gemini_transcribe_model(),
-                config.transcribe_language(),
-            );
+            let c = c
+                .with_transcription(
+                    config.gemini_transcribe_model(),
+                    config.transcribe_language(),
+                )
+                .with_thinking_level(config.gemini_thinking_level.clone());
             providers.insert("gemini".to_string(), Arc::new(c));
         }
         Err(e) => {

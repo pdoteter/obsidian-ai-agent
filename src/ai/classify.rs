@@ -486,12 +486,12 @@ mod tests {
             "data:image/jpeg;base64,abc123",
             Some("A calm harbor at sunset"),
             "Photo taken: 2026:03:24 18:30:00.",
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash-lite",
             "system prompt",
             4096,
         );
 
-        assert_eq!(body["model"], json!("google/gemini-2.5-flash"));
+        assert_eq!(body["model"], json!("google/gemini-3.5-flash-lite"));
         assert_eq!(body["messages"][0]["role"], json!("system"));
 
         let user_content = &body["messages"][1]["content"];
@@ -552,7 +552,7 @@ mod tests {
     fn test_build_text_request_body_includes_max_tokens() {
         let body = build_text_request_body(
             "test input",
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash-lite",
             "system prompt",
             4096,
         );
@@ -565,7 +565,7 @@ mod tests {
             "data:image/jpeg;base64,abc123",
             Some("Test caption"),
             "EXIF context",
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash-lite",
             "system prompt",
             4096,
         );
